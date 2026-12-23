@@ -372,11 +372,16 @@ test('new tab page loads only from the extension and breaks no CSP rule', async 
   });
 
   await page.goto(`chrome-extension://${extensionId}/index.html`);
-  await page.evaluate(() => document.fonts.ready);
-  const loadedFonts = await page.evaluate(() =>
-    [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family),
-  );
-  expect(loadedFonts.some((family) => family.includes('Plus Jakarta Sans Variable'))).toBe(true);
+  // The font only starts loading once the page has drawn its first text, so keep checking
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.fonts].some(
+          (font) => font.status === 'loaded' && font.family.includes('Plus Jakarta Sans Variable'),
+        ),
+      ),
+    )
+    .toBe(true);
 
   // Export still downloads under the policy
   await page.getByTitle('Settings').click();
