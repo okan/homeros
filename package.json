@@ -45,7 +45,7 @@
   "devDependencies": {
     "@crxjs/vite-plugin": "^3.0.0",
     "@eslint/js": "^8.57.0",
-    "@playwright/test": "^1.58.2",
+    "@playwright/test": "^1.66.1",
     "@types/canvas-confetti": "^1.9.0",
     "@types/chrome": "^0.0.277",
     "@types/node": "^25.3.3",
