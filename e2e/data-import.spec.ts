@@ -46,22 +46,31 @@ const fileWith = (change: (file: any) => void): string => {
 
 test('accepts a backup written by the export', () => {
   const file = exported();
-  expect(validateImport(JSON.stringify(file))).toEqual({ valid: true, data: file });
+  expect(validateImport(JSON.stringify(file))).toEqual({
+    valid: true,
+    data: file,
+    skippedLinks: 0,
+  });
 });
 
-test('rejects links that are not on the web', () => {
+// Versions before 0.0.5 accepted any address, so a user's own backup can hold such a link; the
+// rest of the file still imports
+test('leaves out links that are not on the web and counts them', () => {
   for (const url of [
     'javascript:alert(1)',
     'file:///etc/passwd',
     'chrome://settings/',
     'data:text/html,x',
+    'mailto:someone@example.com',
     'x',
   ]) {
     const result = validateImport(fileWith((f) => (f.data.bookmarks[0].links[0].url = url)));
-    expect(result, url).toEqual({
-      valid: false,
-      error: 'Only http and https links can be imported',
-    });
+    expect(result.valid, url).toBe(true);
+    expect(result.skippedLinks, url).toBe(1);
+    expect(
+      result.data!.data.bookmarks[0].links.map((link) => link.url),
+      url,
+    ).toEqual(['http://wiki.test/']);
   }
 });
 
@@ -98,7 +107,7 @@ test('drops fields the app does not know', () => {
       f.data.habits[0].extra = 1;
     }),
   );
-  expect(result).toEqual({ valid: true, data: file });
+  expect(result).toEqual({ valid: true, data: file, skippedLinks: 0 });
 });
 
 test('fills in what older backups leave out', () => {

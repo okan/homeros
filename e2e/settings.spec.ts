@@ -139,6 +139,49 @@ test.describe('Settings', () => {
     await expect(page.getByText('Import Data')).toBeVisible();
   });
 
+  test('imports a backup and says which links it left out', async ({ page }) => {
+    await page.goto('/');
+
+    await page.getByTitle('Settings').click();
+    await page.getByRole('tab', { name: 'Data' }).click();
+
+    const backup = {
+      version: 1,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      data: {
+        bookmarks: [
+          {
+            id: 's1',
+            name: 'Imported',
+            icon: 'Folder',
+            order: 0,
+            links: [
+              { id: 'l1', title: 'Kept link', url: 'https://example.com/', order: 0 },
+              { id: 'l2', title: 'Old mail link', url: 'mailto:someone@example.com', order: 1 },
+            ],
+          },
+        ],
+        todos: [],
+        habits: [],
+      },
+    };
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'homeros-backup.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(backup)),
+    });
+
+    await expect(page.getByText('1 slots with 1 links')).toBeVisible();
+    await expect(page.getByText(/1 link left out/)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(page.getByText('Import successful!')).toBeVisible();
+    await page.getByRole('button', { name: 'Done' }).click();
+
+    await expect(page.getByText('Kept link')).toBeVisible();
+    await expect(page.getByText('Old mail link')).toHaveCount(0);
+  });
+
   test('can toggle snippets feature', async ({ page }) => {
     await page.goto('/');
 

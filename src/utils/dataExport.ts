@@ -5,6 +5,8 @@ export interface ValidationResult {
   valid: boolean;
   error?: string;
   data?: HomerosExport;
+  // Links in the file that aren't web pages and so are not part of `data`
+  skippedLinks?: number;
 }
 
 export interface ImportSummary {
@@ -70,13 +72,15 @@ const required = <T>(value: unknown, check: Check<T>, error: string): T => {
 const optional = <T>(value: unknown, check: Check<T>, error: string): T | undefined =>
   value === undefined || value === null ? undefined : required(value, check, error);
 
-const readLink = (value: unknown, index: number): Link => {
+// Null for a link that isn't a web page. Links end up in href attributes, so only http(s) is let
+// in; versions before 0.0.5 accepted any address, so a user's own backup can still hold such a
+// link, and it is left out rather than failing the whole file.
+const readLink = (value: unknown, index: number): Link | null => {
   const error = 'Invalid link structure';
   const fields = required(value, isRecord, error);
 
   const url = required(fields.url, isString, error);
-  // Links end up in href attributes, so only web pages are let in
-  if (!isValidUrl(url)) throw new ImportError('Only http and https links can be imported');
+  if (!isValidUrl(url)) return null;
 
   const link: Link = {
     id: required(fields.id, isText, error),
@@ -91,17 +95,25 @@ const readLink = (value: unknown, index: number): Link => {
   return link;
 };
 
-const readSlot = (value: unknown, index: number): Slot => {
+// What was left out of a file, so the user can be told before importing
+interface ImportTally {
+  skippedLinks: number;
+}
+
+const readSlot = (value: unknown, index: number, tally: ImportTally): Slot => {
   const error = 'Invalid slot structure';
   const fields = required(value, isRecord, error);
 
-  return {
+  const slot = {
     id: required(fields.id, isText, error),
     name: required(fields.name, isText, error),
     icon: optional(fields.icon, isString, error) ?? 'Folder',
     order: optional(fields.order, isFiniteNumber, error) ?? index,
-    links: required(fields.links, Array.isArray, error).map(readLink),
   };
+  const read = required(fields.links, Array.isArray, error).map(readLink);
+  const links = read.filter((link): link is Link => link !== null);
+  tally.skippedLinks += read.length - links.length;
+  return { ...slot, links };
 };
 
 const readTodo = (value: unknown, index: number, exportedAt: string): Todo => {
@@ -131,7 +143,7 @@ const readHabit = (value: unknown): Habit => {
   };
 };
 
-const readExport = (value: unknown): HomerosExport => {
+const readExport = (value: unknown): { data: HomerosExport; skippedLinks: number } => {
   const file = required(value, isRecord, 'Unsupported file version');
   if (file.version !== 1) throw new ImportError('Unsupported file version');
 
@@ -143,20 +155,22 @@ const readExport = (value: unknown): HomerosExport => {
   // Only used as a fallback date, so a missing or odd value isn't worth rejecting the file for
   const exportedAt = isString(file.exportedAt) ? file.exportedAt : new Date().toISOString();
 
-  return {
+  const tally: ImportTally = { skippedLinks: 0 };
+  const exported: HomerosExport = {
     version: 1,
     exportedAt,
     data: {
-      bookmarks: bookmarks.map(readSlot),
+      bookmarks: bookmarks.map((slot, index) => readSlot(slot, index, tally)),
       todos: todos.map((todo, index) => readTodo(todo, index, exportedAt)),
       habits: habits.map((habit) => readHabit(habit)),
     },
   };
+  return { data: exported, skippedLinks: tally.skippedLinks };
 };
 
 export const validateImport = (fileContent: string): ValidationResult => {
   try {
-    return { valid: true, data: readExport(JSON.parse(fileContent)) };
+    return { valid: true, ...readExport(JSON.parse(fileContent)) };
   } catch (error) {
     return {
       valid: false,
