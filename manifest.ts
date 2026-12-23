@@ -1,7 +1,22 @@
 import { defineManifest } from '@crxjs/vite-plugin';
 import pkg from './package.json';
 
-export default defineManifest({
+// Tighter than the MV3 default: the new tab page and the background worker load everything from
+// the extension itself and can't connect anywhere
+const EXTENSION_PAGES_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+export default defineManifest(({ command }) => ({
   manifest_version: 3,
   name: 'Homeros',
   version: pkg.version,
@@ -21,4 +36,8 @@ export default defineManifest({
   icons: {
     '128': 'icon-128.png',
   },
-});
+  // Not in dev: the dev server's hot reload needs to reach localhost
+  ...(command === 'build'
+    ? { content_security_policy: { extension_pages: EXTENSION_PAGES_CSP } }
+    : {}),
+}));
