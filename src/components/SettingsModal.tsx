@@ -55,6 +55,7 @@ export const SettingsModal = ({ isOpen, onClose, onOpenSnippetManager }: Setting
   const [importStep, setImportStep] = useState<ImportStep>('select');
   const [importData, setImportData] = useState<HomerosExport | null>(null);
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
+  const [skippedLinks, setSkippedLinks] = useState(0);
   const [importMode, setImportMode] = useState<ImportMode>('replace');
   const [error, setError] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -87,6 +88,7 @@ export const SettingsModal = ({ isOpen, onClose, onOpenSnippetManager }: Setting
 
       setImportData(result.data);
       setImportSummary(getImportSummary(result.data));
+      setSkippedLinks(result.skippedLinks ?? 0);
       setImportStep('confirm');
     };
 
@@ -127,6 +129,7 @@ export const SettingsModal = ({ isOpen, onClose, onOpenSnippetManager }: Setting
     setImportStep('select');
     setImportData(null);
     setImportSummary(null);
+    setSkippedLinks(0);
     setImportMode('replace');
     setError('');
   };
@@ -149,6 +152,12 @@ export const SettingsModal = ({ isOpen, onClose, onOpenSnippetManager }: Setting
                 </li>
                 <li>• {importSummary?.todos} todos</li>
                 <li>• {importSummary?.habits} habits</li>
+                {skippedLinks > 0 && (
+                  <li>
+                    • {skippedLinks} {skippedLinks === 1 ? 'link' : 'links'} left out: only http and
+                    https links can be imported
+                  </li>
+                )}
               </ul>
             </div>
 

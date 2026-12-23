@@ -1,9 +1,12 @@
-import type { Slot, Todo, Habit, HomerosExport } from '../types';
+import { isValidUrl } from './url';
+import type { Slot, Link, Todo, Habit, HomerosExport } from '../types';
 
 export interface ValidationResult {
   valid: boolean;
   error?: string;
   data?: HomerosExport;
+  // Links in the file that aren't web pages and so are not part of `data`
+  skippedLinks?: number;
 }
 
 export interface ImportSummary {
@@ -42,56 +45,137 @@ export const downloadExport = (data: HomerosExport): void => {
   URL.revokeObjectURL(url);
 };
 
+// A backup file can come from anywhere, so nothing in it is trusted: every value is checked and
+// the result is rebuilt from the fields the app knows, leaving everything else behind
+class ImportError extends Error {}
+
+type Check<T> = (value: unknown) => value is T;
+
+const isRecord: Check<Record<string, unknown>> = (value): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isString: Check<string> = (value): value is string => typeof value === 'string';
+const isText: Check<string> = (value): value is string => isString(value) && value.length > 0;
+const isBoolean: Check<boolean> = (value): value is boolean => typeof value === 'boolean';
+const isFiniteNumber: Check<number> = (value): value is number => Number.isFinite(value);
+const isStringList: Check<string[]> = (value): value is string[] =>
+  Array.isArray(value) && value.every(isString);
+// Habit days are stored as yyyy-MM-dd
+const isDayList: Check<string[]> = (value): value is string[] =>
+  isStringList(value) && value.every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day));
+
+const required = <T>(value: unknown, check: Check<T>, error: string): T => {
+  if (!check(value)) throw new ImportError(error);
+  return value;
+};
+
+// A field the file may leave out (or set to null); when present it still has to be the right type
+const optional = <T>(value: unknown, check: Check<T>, error: string): T | undefined =>
+  value === undefined || value === null ? undefined : required(value, check, error);
+
+// Null for a link that isn't a web page. Links end up in href attributes, so only http(s) is let
+// in; versions before 0.0.5 accepted any address, so a user's own backup can still hold such a
+// link, and it is left out rather than failing the whole file.
+const readLink = (value: unknown, index: number): Link | null => {
+  const error = 'Invalid link structure';
+  const fields = required(value, isRecord, error);
+
+  const url = required(fields.url, isString, error);
+  if (!isValidUrl(url)) return null;
+
+  const link: Link = {
+    id: required(fields.id, isText, error),
+    title: required(fields.title, isText, error),
+    url,
+    order: optional(fields.order, isFiniteNumber, error) ?? index,
+  };
+  const description = optional(fields.description, isString, error);
+  if (description !== undefined) link.description = description;
+  const tags = optional(fields.tags, isStringList, error);
+  if (tags !== undefined) link.tags = tags;
+  return link;
+};
+
+// What was left out of a file, so the user can be told before importing
+interface ImportTally {
+  skippedLinks: number;
+}
+
+const readSlot = (value: unknown, index: number, tally: ImportTally): Slot => {
+  const error = 'Invalid slot structure';
+  const fields = required(value, isRecord, error);
+
+  const slot = {
+    id: required(fields.id, isText, error),
+    name: required(fields.name, isText, error),
+    icon: optional(fields.icon, isString, error) ?? 'Folder',
+    order: optional(fields.order, isFiniteNumber, error) ?? index,
+  };
+  const read = required(fields.links, Array.isArray, error).map(readLink);
+  const links = read.filter((link): link is Link => link !== null);
+  tally.skippedLinks += read.length - links.length;
+  return { ...slot, links };
+};
+
+const readTodo = (value: unknown, index: number, exportedAt: string): Todo => {
+  const error = 'Invalid todo structure';
+  const fields = required(value, isRecord, error);
+
+  const todo: Todo = {
+    id: required(fields.id, isText, error),
+    text: required(fields.text, isText, error),
+    completed: required(fields.completed, isBoolean, error),
+    createdAt: optional(fields.createdAt, isString, error) ?? exportedAt,
+    order: optional(fields.order, isFiniteNumber, error) ?? index,
+  };
+  const deadline = optional(fields.deadline, isString, error);
+  if (deadline !== undefined) todo.deadline = deadline;
+  return todo;
+};
+
+const readHabit = (value: unknown): Habit => {
+  const error = 'Invalid habit structure';
+  const fields = required(value, isRecord, error);
+
+  return {
+    id: required(fields.id, isText, error),
+    text: required(fields.text, isText, error),
+    completedDates: required(fields.completedDates, isDayList, error),
+  };
+};
+
+const readExport = (value: unknown): { data: HomerosExport; skippedLinks: number } => {
+  const file = required(value, isRecord, 'Unsupported file version');
+  if (file.version !== 1) throw new ImportError('Unsupported file version');
+
+  const data = required(file.data, isRecord, 'Missing data field');
+  const bookmarks = required(data.bookmarks, Array.isArray, 'Invalid bookmarks data');
+  const todos = required(data.todos, Array.isArray, 'Invalid todos data');
+  const habits = required(data.habits, Array.isArray, 'Invalid habits data');
+
+  // Only used as a fallback date, so a missing or odd value isn't worth rejecting the file for
+  const exportedAt = isString(file.exportedAt) ? file.exportedAt : new Date().toISOString();
+
+  const tally: ImportTally = { skippedLinks: 0 };
+  const exported: HomerosExport = {
+    version: 1,
+    exportedAt,
+    data: {
+      bookmarks: bookmarks.map((slot, index) => readSlot(slot, index, tally)),
+      todos: todos.map((todo, index) => readTodo(todo, index, exportedAt)),
+      habits: habits.map((habit) => readHabit(habit)),
+    },
+  };
+  return { data: exported, skippedLinks: tally.skippedLinks };
+};
+
 export const validateImport = (fileContent: string): ValidationResult => {
   try {
-    const parsed = JSON.parse(fileContent);
-
-    if (parsed.version !== 1) {
-      return { valid: false, error: 'Unsupported file version' };
-    }
-
-    if (!parsed.data) {
-      return { valid: false, error: 'Missing data field' };
-    }
-
-    if (!Array.isArray(parsed.data.bookmarks)) {
-      return { valid: false, error: 'Invalid bookmarks data' };
-    }
-
-    if (!Array.isArray(parsed.data.todos)) {
-      return { valid: false, error: 'Invalid todos data' };
-    }
-
-    if (!Array.isArray(parsed.data.habits)) {
-      return { valid: false, error: 'Invalid habits data' };
-    }
-
-    for (const slot of parsed.data.bookmarks) {
-      if (!slot.id || !slot.name || !Array.isArray(slot.links)) {
-        return { valid: false, error: 'Invalid slot structure' };
-      }
-      for (const link of slot.links) {
-        if (!link.id || !link.title || !link.url) {
-          return { valid: false, error: 'Invalid link structure' };
-        }
-      }
-    }
-
-    for (const todo of parsed.data.todos) {
-      if (!todo.id || !todo.text || typeof todo.completed !== 'boolean') {
-        return { valid: false, error: 'Invalid todo structure' };
-      }
-    }
-
-    for (const habit of parsed.data.habits) {
-      if (!habit.id || !habit.text || !Array.isArray(habit.completedDates)) {
-        return { valid: false, error: 'Invalid habit structure' };
-      }
-    }
-
-    return { valid: true, data: parsed as HomerosExport };
-  } catch {
-    return { valid: false, error: 'Invalid JSON format' };
+    return { valid: true, ...readExport(JSON.parse(fileContent)) };
+  } catch (error) {
+    return {
+      valid: false,
+      error: error instanceof ImportError ? error.message : 'Invalid JSON format',
+    };
   }
 };
 

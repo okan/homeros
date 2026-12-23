@@ -361,6 +361,42 @@ test('an edit made before the page finished loading is saved', async () => {
   await expect.poll(storedSlotNames).toEqual(['Work']);
 });
 
+// The new tab page holds every bookmark, so it works without talking to the network
+test('new tab page loads only from the extension and breaks no CSP rule', async () => {
+  const page = await context.newPage();
+  const requests: string[] = [];
+  const violations: string[] = [];
+  page.on('request', (request) => requests.push(request.url()));
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) violations.push(message.text());
+  });
+
+  await page.goto(`chrome-extension://${extensionId}/index.html`);
+  // The font only starts loading once the page has drawn its first text, so keep checking
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.fonts].some(
+          (font) => font.status === 'loaded' && font.family.includes('Plus Jakarta Sans Variable'),
+        ),
+      ),
+    )
+    .toBe(true);
+
+  // Export still downloads under the policy
+  await page.getByTitle('Settings').click();
+  await page.getByRole('tab', { name: 'Data' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByText('Export All Data').click();
+  expect((await download).suggestedFilename()).toMatch(/^homeros-backup-\d{4}-\d{2}-\d{2}\.json$/);
+
+  const own = `chrome-extension://${extensionId}/`;
+  expect(
+    requests.filter((url) => !url.startsWith(own) && !/^(blob|data):/.test(url)),
+  ).toEqual([]);
+  expect(violations).toEqual([]);
+});
+
 // Guards the promise to existing users: new permissions with an install warning would disable
 // the extension on update until they approve it, and wider access raises the risk of every bug
 test('manifest only asks for permissions without new install warnings', () => {
@@ -374,8 +410,13 @@ test('manifest only asks for permissions without new install warnings', () => {
     'content_scripts',
     'web_accessible_resources',
     'externally_connectable',
-    'content_security_policy',
   ]) {
     expect(manifest[key], key).toBeUndefined();
   }
+
+  // Tighter than the MV3 default: nothing loads from, or connects to, anywhere but the extension
+  expect(manifest.content_security_policy).toEqual({
+    extension_pages:
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  });
 });

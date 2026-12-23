@@ -40,7 +40,7 @@ export default {
         'section': '32px',
       },
       fontFamily: {
-        'custom': ['Plus Jakarta Sans', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+        'custom': ['Plus Jakarta Sans Variable', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
       },
       fontSize: {
         'header1': ['20px', { lineHeight: '1.3', fontWeight: '700', letterSpacing: '-0.02em' }],
